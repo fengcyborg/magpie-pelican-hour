@@ -8,13 +8,13 @@
 .accounts-panel{margin:0 0 24px}
 .account-heading{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:12px}.account-heading h2{margin:0;font-size:16px}.account-heading span{color:#68786c;font-size:11px}
 .accounts{display:flex;gap:10px;flex-wrap:wrap}
-.account{position:relative;display:flex;align-items:stretch;min-width:166px;max-width:100%;background:var(--paper);border:1px solid #dce3de;border-radius:10px;color:var(--ink)}
+.account{position:relative;display:flex;align-items:stretch;min-width:min(166px,100%);max-width:min(100%,clamp(166px,24%,240px));background:var(--paper);border:1px solid #dce3de;border-radius:10px;color:var(--ink)}
 .account-tip{display:none;position:absolute;z-index:5;top:calc(100% + 4px);left:0;width:max-content;max-width:100%;padding:6px 9px;border-radius:6px;background:#25332f;color:white;font-size:12px;line-height:1.4;overflow-wrap:anywhere;pointer-events:none}
 .account:has(:focus-visible) .account-tip{display:block}
 @media(hover:hover){.account:hover .account-tip{display:block}}
 .account.selected{border-color:#4a8264;background:#edf5ef;box-shadow:inset 0 0 0 1px #4a8264}
-.account-select{flex:1;min-width:0;display:grid;align-content:center;gap:4px;border:0;border-radius:9px;background:transparent;color:inherit;text-align:left;padding:10px 14px;overflow-wrap:anywhere}
-.account-select strong{font-size:14px}.account-select small{font-size:11px;color:#617168}
+.account-select{flex:1;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);align-content:center;gap:4px;border:0;border-radius:9px;background:transparent;color:inherit;text-align:left;padding:10px 14px;overflow-wrap:anywhere}
+.account-select strong{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.account-select small{font-size:11px;color:#617168}
 .account.history{min-width:auto;margin-left:auto}.account.history strong{font-size:12px}
 .monitor-switch{display:grid;place-items:center;align-content:center;gap:3px;min-width:48px;min-height:44px;border:0;border-radius:9px;padding:6px 12px 6px 4px;background:transparent;color:#617168;font-size:10px;line-height:1.2;white-space:nowrap}
 .switch-track{position:relative;width:34px;height:20px;border:1px solid #89938d;border-radius:99px;background:#89938d}
@@ -24,7 +24,7 @@
 @media(prefers-reduced-motion:no-preference){.switch-track{transition:background-color .15s,border-color .15s}.switch-track::after{transition:transform .15s}}
 .card-info .run-model{font:10px var(--mono);color:#68766f;margin:5px 0 0}.modal-links{flex-wrap:wrap}
 .sample-preview,.card-info .run-model,#modal-time{overflow-wrap:anywhere}
-@media(max-width:620px){.account{min-width:0;flex:1 1 148px}.account.history{flex:none}.account-select{padding:9px 10px}.monitor-switch{padding-right:9px}.hero{margin-bottom:22px}}
+@media(max-width:620px){.account{min-width:0;max-width:100%;flex:1 1 148px}.account.history{flex:none}.account-select{padding:9px 10px}.monitor-switch{padding-right:9px}.hero{margin-bottom:22px}}
 .thumbnail{position:relative;display:block;width:100%;height:100%;overflow:hidden;pointer-events:none}
 .tooltip .thumbnail{height:auto;aspect-ratio:1000/710;background:#f6f5ed;border-radius:7px}
 .thumbnail>:is(img,video,iframe){position:absolute;inset:0;width:100%;height:100%;display:block;border:0}
@@ -476,7 +476,7 @@ function selectAccount(){
     const active=document.activeElement;
     const cards=accounts.map(a=>{
         const status=!a.present?t('已移除'):!a.enabled?t('已停用'):a.manualPending?t('手动巡检已排队'):dataset.quietUntil && !a.monitoringPaused?t('免打扰中'):a.pendingSwitchChecks?t('开关检测待运行'):a.monitoringPaused?t('检测已暂停'):a.stats.latestStatus?label(a.stats.latestStatus):t('待首次检测');
-        return accountCard(a.id,a.name,status+' · '+t('{n} 份',{n:a.stats.saved}),a);
+        return accountCard(a.id,a.cardName || a.name,status+' · '+t('{n} 份',{n:a.stats.saved}),a);
     });
     if(older.total)cards.push(accountCard('history',t('早期记录'),t('{n} 次 · 未归属',{n:older.total})));
     $('accounts').innerHTML=cards.join('');
@@ -490,8 +490,9 @@ function selectAccount(){
 }
 function accountCard(id,name,detail,account){
     const selectedCard=id===selected;
-    const selection='<button class="account-select" type="button" data-account="'+escapeHTML(id)+'" aria-pressed="'+selectedCard+'"><strong>'+escapeHTML(name)+'</strong><small>'+escapeHTML(detail)+'</small></button>';
-    const tip=account?'<span class="account-tip" aria-hidden="true">'+escapeHTML(name)+'</span>':'';
+    const description=account?' aria-describedby="account-tip-'+escapeHTML(id)+'"':'';
+    const selection='<button class="account-select" type="button" data-account="'+escapeHTML(id)+'" aria-pressed="'+selectedCard+'"'+description+'><strong>'+escapeHTML(name)+'</strong><small>'+escapeHTML(detail)+'</small></button>';
+    const tip=account?'<span class="account-tip" role="tooltip" id="account-tip-'+escapeHTML(id)+'">'+escapeHTML(account.name)+'</span>':'';
     let control='';
     if(managementKey && account?.present){
         const hint=t(account.monitoringPaused?'恢复{name}的定时检测':'暂停{name}的定时检测',{name});

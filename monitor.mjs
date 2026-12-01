@@ -36,7 +36,7 @@ export async function listAccounts(gateway, signal) {
     const alias = row.alias?.trim();
     const name = alias || login.slice(0, 2) + '…' + id.slice(-4);
     const fullName = alias && alias !== login ? alias + ' · ' + login : login;
-    entries.set(id, { login, active: row.active, account: { id, name, fullName, enabled: row.on === true, present: true } });
+    entries.set(id, { login, active: row.active, account: { id, name, cardName: alias || login, fullName, enabled: row.on === true, present: true } });
   }
   return [...entries.values()];
 }

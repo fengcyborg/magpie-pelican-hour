@@ -32,8 +32,9 @@ test('bounded overview, filtered cursor pages, legacy records, embedded reads an
     title: id, ...status === 'failed' && { modelOutcome: 'success', artworkOutcome: 'failed' }
   });
   try {
-    const fullName = 'Example · example.person@example.test';
-    store.saveInfo({ accounts: [{...account, fullName}, second] });
+    const alias = 'Example · Work', fullName = alias + ' · example.person@example.test';
+    const login = 'second.person@example.test', masked = 'se…bbbb';
+    store.saveInfo({ accounts: [{...account, name: alias, fullName}, {...second, name: masked, fullName: login}] });
     for (let index = 0; index < 1000; index++) add('run-' + index, index, index % 2 ? 'failed' : 'success');
     add('unassigned', 0, 'success', null);
     add('other', 0, 'success', second.id);
@@ -44,7 +45,11 @@ test('bounded overview, filtered cursor pages, legacy records, embedded reads an
     expect(overview.accounts.find(entry => entry.id === account.id).stats).toMatchObject({
       total: 1000, saved: 500, modelTotal: 1000, modelSuccess: 1000, artworkTotal: 1000, artworkSuccess: 500
     });
-    expect(overview.accounts.find(entry => entry.id === account.id).name).toBe(fullName);
+    expect(overview.accounts.find(entry => entry.id === account.id)).toMatchObject({name:fullName, cardName:alias});
+    expect(overview.accounts.find(entry => entry.id === second.id)).toMatchObject({name:login, cardName:login});
+    store.saveInfo({ accounts: store.info.accounts.map(entry => ({ ...entry, cardName:entry.id === account.id ? alias : login })) });
+    expect(store.status(now, false, true).accounts.map(entry => entry.cardName).sort()).toEqual([alias,login].sort());
+    expect(JSON.stringify(store.status(now, false))).not.toContain(login);
     expect(JSON.stringify(store.status(now, false))).not.toContain(fullName);
     const pageUrl = '/api/runs?account='+account.id+'&filter=failed&limit=2';
     const first = await (await get(pageUrl)).json();

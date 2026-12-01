@@ -492,7 +492,8 @@ export class Archive {
     let previewDay = midnight(now);
     for (let n=0; n<370 && !this.classify(previewDay).rest; n++) previewDay = localMinute(previewDay,1440);
     const hasPreview = this.classify(previewDay).rest;
-    const ordered = accounts.map(({ fullName, ...a }) => ({ ...a, name: (showFullNames && fullName) || a.name,
+    const ordered = accounts.map(({ fullName, cardName, ...a }) => ({ ...a, name: (showFullNames && fullName) || a.name,
+      cardName: showFullNames ? cardName || (fullName && !fullName.startsWith(a.name + ' · ') ? fullName : a.name) : a.name,
       monitoringPaused: this.info.monitoringFromSlot?.[a.id] === null,
       stats: this.history(a.id).stats, manualPending: this.history(a.id).runningManual || Boolean(this.info.manualChecks?.some(check => check.accountId === a.id)),
       restSampleMinutes: hasPreview && rest.enabled && a.enabled && a.present && this.info.monitoringFromSlot?.[a.id] !== null
