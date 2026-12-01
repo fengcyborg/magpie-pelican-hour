@@ -108,7 +108,7 @@ function directories(root) {
 
 const publicFields = ['id', 'accountId', 'source', 'title', 'status', 'stage', 'startedAt', 'finishedAt', 'note',
   'experimentMode', 'inputLanguage', 'inputPrompt', 'inputSha256', 'model', 'reasoningEffort', 'original', 'preview', 'svg', 'bytes',
-  'responseText', 'thumbnail', 'thumbnailVideo', 'sourceHtmlSha256', 'trigger', 'requestedAt',
+  'responseText', 'thumbnail', 'thumbnailVideo', 'sourceHtmlSha256', 'sceneRevision', 'trigger', 'requestedAt',
   'modelOutcome', 'artworkOutcome', 'interruption'];
 
 function outcomes(run) {
@@ -151,7 +151,7 @@ export class Archive {
               key => run[key] != null && typeof run[key] !== 'string')) {
           throw new TypeError('Invalid run metadata');
         }
-        if (run.original) {
+        if (run.original && !run.sceneRevision) {
           const media = name => run.original.replace(/original\.html$/, name);
           const has = name => existsSync(join(dirname(path), name));
           if (has('thumbnail.mp4')) run.thumbnailVideo = media('thumbnail.mp4');
@@ -393,6 +393,33 @@ export class Archive {
     }
   }
 
+  repairArchivedScenes() {
+    for (const run of this.records.values()) {
+      if (run.status !== 'success' || !run.original || !run.svg || run.sceneRevision) continue;
+      const path = this.paths.get(run.id);
+      const folder = dirname(path);
+      try {
+        const source = readFileSync(join(folder, 'original.html'), 'utf8');
+        if ((source.match(/<svg\b/gi)?.length ?? 0) < 2) continue;
+        const { svg, preview, sceneIndex } = extractArtwork(source);
+        if (!sceneIndex) continue;
+        for (const [file, contents] of [['artwork.svg', svg + '\n'], ['preview.html', preview]]) {
+          const target = join(folder, file);
+          const temp = target + '.' + randomUUID() + '.tmp';
+          writeFileSync(temp, contents, { mode: 0o600 });
+          renameSync(temp, target);
+        }
+        const repaired = { ...run, bytes: Buffer.byteLength(svg), sourceHtmlSha256: sha256(source),
+          preview: run.original.replace(/original\.html$/, 'preview.html'), sceneRevision: 2 };
+        delete repaired.thumbnail;
+        delete repaired.thumbnailVideo;
+        this.saveRun(path, repaired);
+      } catch (error) {
+        if (error.code !== 'ENOENT') console.error('[鹈鹕巡检] 归档预览修复失败', run.id, error.message);
+      }
+    }
+  }
+
   publicRun(run, detail = false) {
     if (!run) return null;
     const item = Object.fromEntries(publicFields.filter(key => key in run && (detail || key !== 'inputPrompt')).map(key => [key, run[key]]));
@@ -452,7 +479,7 @@ export class Archive {
       latest: this.publicRun(runs[0]), featured: this.publicRun(history.featured), timeline: Array.from(timeline.values(), run => this.publicRun(run)) };
   }
 
-  status(now = Date.now(), includeHistory = true) {
+  status(now = Date.now(), includeHistory = true, showFullNames = false) {
     const { accounts, defaultAccountId, lastDispatchAt, error } = this.info;
     const sorted = includeHistory ? [...this.records.values()].sort((a,b) => Date.parse(b.startedAt) - Date.parse(a.startedAt)) : [];
     const runs = [], legacyRuns = [];
@@ -465,7 +492,8 @@ export class Archive {
     let previewDay = midnight(now);
     for (let n=0; n<370 && !this.classify(previewDay).rest; n++) previewDay = localMinute(previewDay,1440);
     const hasPreview = this.classify(previewDay).rest;
-    const ordered = accounts.map(a => ({ ...a, monitoringPaused: this.info.monitoringFromSlot?.[a.id] === null,
+    const ordered = accounts.map(({ fullName, ...a }) => ({ ...a, name: (showFullNames && fullName) || a.name,
+      monitoringPaused: this.info.monitoringFromSlot?.[a.id] === null,
       stats: this.history(a.id).stats, manualPending: this.history(a.id).runningManual || Boolean(this.info.manualChecks?.some(check => check.accountId === a.id)),
       restSampleMinutes: hasPreview && rest.enabled && a.enabled && a.present && this.info.monitoringFromSlot?.[a.id] !== null
         ? sampleMinutes(rest, this.quietHours, previewDay, a.id) : [],
@@ -489,20 +517,40 @@ export class Archive {
 const previewStyle = readFileSync(new URL('./preview.css', import.meta.url), 'utf8');
 
 export function extractArtwork(source) {
-  // Mark the first parsed SVG. Scripts, comments and nested SVGs can contain misleading markup.
   const marker = '<!--' + randomUUID() + '-->';
-  let found = false;
+  const priorities = [];
+  let insideScene = false, inControl = false;
   const titleParts = [];
-  const marked = new HTMLRewriter().on('head > title', { text(chunk) { titleParts.push(chunk.text); } }).on('svg', { element(el) {
-    if (found) return;
-    found = true;
-    el.before(marker, { html: true });
-    el.after(marker, { html: true });
-  }}).transform(source);
-  const [before, scene, after] = marked.split(marker);
-  if (!found || after === undefined || !/(?:<\/svg\s*>|\/>)$/i.test(scene)) {
-    throw new Error('原始 HTML 中没有完整的 SVG 元素');
+  const marked = new HTMLRewriter()
+    .on('head > title', { text(chunk) { titleParts.push(chunk.text); } })
+    .on('button svg, [role="button"] svg, template svg, [hidden] svg', { element() { inControl = true; } })
+    .on('svg', { element(el) {
+      const control = inControl;
+      inControl = false;
+      if (insideScene) return;
+      if (!el.selfClosing) {
+        insideScene = true;
+        el.onEndTag(() => { insideScene = false; });
+      }
+      const bounds = (el.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+      const width = bounds[2] ?? parseFloat(el.getAttribute('width'));
+      const height = bounds[3] ?? parseFloat(el.getAttribute('height'));
+      const iconSize = width > 0 && width <= 48 && height > 0 && height <= 48;
+      priorities.push(control || el.hasAttribute('hidden') ? 0 : iconSize ? 1 : 2);
+      el.before(marker, { html: true });
+      el.after(marker, { html: true });
+    }}).transform(source);
+  const parts = marked.split(marker);
+  let sceneIndex = -1;
+  for (const [index, priority] of priorities.entries()) {
+    const part = parts[index * 2 + 1];
+    if (parts[index * 2 + 2] === undefined || !/(?:<\/svg\s*>|\/>)$/i.test(part)) continue;
+    if (sceneIndex === -1 || priority > priorities[sceneIndex] ||
+        (priority === priorities[sceneIndex] && part.length > parts[sceneIndex * 2 + 1].length)) sceneIndex = index;
   }
+  if (sceneIndex === -1) throw new Error('原始 HTML 中没有完整的 SVG 元素');
+  const start = sceneIndex * 2 + 1;
+  const before = parts.slice(0, start).join(''), scene = parts[start], after = parts.slice(start + 1).join('');
   const css = [];
   new HTMLRewriter().on('style', { text(node) { css.push(node.text); if (node.lastInTextNode) css.push('\n'); } })
     .transform(before + after);
@@ -529,5 +577,5 @@ export function extractArtwork(source) {
   const preview = before + '<style>' + previewStyle + '</style>' +
     scene.replace(/^<svg\b/i, '$& data-pelican-scene=""') + after;
   const title = titleParts.join('').replace(/\s+/g, ' ').trim();
-  return { svg, preview, title };
+  return { svg, preview, title, sceneIndex };
 }

@@ -33,8 +33,10 @@ export async function listAccounts(gateway, signal) {
     const login = row.user?.trim();
     if (!login) throw new Error('喜鹊返回了缺少登录标识的账号');
     const id = sha256('codex:' + login.toLowerCase()).slice(0, 20);
-    const name = row.alias || login.slice(0, 2) + '…' + id.slice(-4);
-    entries.set(id, { login, active: row.active, account: { id, name, enabled: row.on === true, present: true } });
+    const alias = row.alias?.trim();
+    const name = alias || login.slice(0, 2) + '…' + id.slice(-4);
+    const fullName = alias && alias !== login ? alias + ' · ' + login : login;
+    entries.set(id, { login, active: row.active, account: { id, name, fullName, enabled: row.on === true, present: true } });
   }
   return [...entries.values()];
 }
@@ -175,7 +177,7 @@ async function probe(archive, gateway, entry, now, check, signal) {
         }
       }
     }
-    Object.assign(meta, { svg: url + '/artwork.svg', preview: url + '/preview.html', bytes: Buffer.byteLength(svg),
+    Object.assign(meta, { svg: url + '/artwork.svg', preview: url + '/preview.html', bytes: Buffer.byteLength(svg), sceneRevision: 2,
       artworkOutcome: 'success', status: 'success', stage: '已生成并保存' });
   } catch (err) {
     Object.assign(meta, signal.aborted
@@ -215,7 +217,8 @@ export function createScheduler(archive, discover = listAccounts, clock = Date.n
     lastTick = now;
     archive.planDispatches(now);
     const signal = refreshQuietHours(now);
-    if (signal.aborted) return;
+    const missingNames = archive.info.accounts.some(account => account.present && !account.fullName);
+    if (signal.aborted && !missingNames) return;
     const plans = archive.info.nextByAccount;
     for (const [id, at] of archive.liveDue) if (plans[id] !== at) archive.liveDue.delete(id);
     for (const [id, at] of Object.entries(plans)) {
@@ -224,11 +227,11 @@ export function createScheduler(archive, discover = listAccounts, clock = Date.n
     const due = running.size < 3 && Object.entries(plans).some(([id, time]) => time <= now && !running.has(id));
     const inventorySlot = Math.floor(Date.parse(archive.info.inventoryAt) / hour);
     const switchDue = running.size < 3 && [...archive.info.switchChecks || [], ...archive.info.manualChecks || []].some(check => !running.has(check.accountId));
-    if (!due && !switchDue && inventorySlot === Math.floor(now / hour) && !archive.info.error) return;
+    if (!due && !switchDue && !missingNames && inventorySlot === Math.floor(now / hour) && !archive.info.error) return;
 
     // Refresh account availability at the hour boundary and before a dispatch.
     let entries;
-    try { entries = await discover(gateway, signal); }
+    try { entries = await discover(gateway, signal.aborted ? undefined : signal); }
     catch (err) {
       for (const id of archive.liveDue.keys()) if (!running.has(id) && running.size < 3) archive.liveDue.delete(id);
       if (signal.aborted) return;
@@ -236,12 +239,13 @@ export function createScheduler(archive, discover = listAccounts, clock = Date.n
     }
     now = clock();
     if (now < lastTick || now - lastTick > 90000) archive.liveDue.clear();
-    if (refreshQuietHours(now).aborted || signal.aborted) return;
+    const quiet = refreshQuietHours(now).aborted;
     const accounts = entries.map(e => e.account);
     const present = new Set(accounts.map(a => a.id));
     const removed = archive.info.accounts.filter(a => !present.has(a.id)).map(a => ({ ...a, enabled: false, present: false }));
     archive.planDispatches(now, { accounts: [...accounts, ...removed], inventoryAt: new Date(now).toISOString(),
       defaultAccountId: archive.info.defaultAccountId || entries.find(e => e.active)?.account.id || accounts[0]?.id, error: '' });
+    if (quiet || signal.aborted) return;
 
     let started = false;
     function launch(entry, check) {

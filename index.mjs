@@ -30,7 +30,10 @@ async function tick() {
         dispatchDue.refreshQuietHours();
         wake();
       } });
-      try { store.recoverInterrupted(); }
+      try {
+        store.recoverInterrupted();
+        store.repairArchivedScenes();
+      }
       catch (err) { listener.stop(true); throw err; }
       archive = store;
       server = listener;

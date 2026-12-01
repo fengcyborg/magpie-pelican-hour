@@ -31,6 +31,7 @@ export function serveGallery(archive, { port = 18765, hostname = '0.0.0.0', onMo
   // A sandboxed plugin page has an opaque origin. Only the page carrying this
   // capability may read the status cross-origin, without reloading its previews.
   const embeddedKey = crypto.randomUUID();
+  const localEmbeddedKey = crypto.randomUUID();
   const managementKey = crypto.randomUUID();
   return Bun.serve({
     port, hostname, reusePort: false, development: false, maxRequestBodySize: 131072,
@@ -38,8 +39,9 @@ export function serveGallery(archive, { port = 18765, hostname = '0.0.0.0', onMo
       const url = new URL(req.url);
       const path = url.pathname;
       const isLocal = localHosts.has(url.hostname) && localPeers.has(server.requestIP(req)?.address);
+      const viewKey = isLocal ? localEmbeddedKey : embeddedKey;
       const control = /^\/api\/accounts\/([0-9a-f]{20})\/(monitoring|check)$/.exec(path);
-      const statusBody = () => archive.status(Date.now(), url.searchParams.get('summary') !== '1');
+      const statusBody = (history = url.searchParams.get('summary') !== '1') => archive.status(Date.now(), history, isLocal);
       if (control || path === '/api/quiet-hours' || path === '/api/language') {
         const origin = req.headers.get('Origin');
         const headers = { 'Cache-Control': 'no-store', Vary: 'Origin' };
@@ -83,7 +85,7 @@ export function serveGallery(archive, { port = 18765, hostname = '0.0.0.0', onMo
           if (!/^[a-f0-9]{32}$/.test(token || '')) return new Response(null, { status: 400, headers });
           if (!archive.requestManual(control[1], token)) return new Response(null, { status: 409, headers });
           onMonitoringChange?.();
-          return Response.json(archive.status(Date.now(), false), { status: 202, headers });
+          return Response.json(statusBody(false), { status: 202, headers });
         }
         const paused = form.get('paused');
         if (paused !== 'true' && paused !== 'false') return new Response(null, { status: 400, headers });
@@ -109,7 +111,7 @@ export function serveGallery(archive, { port = 18765, hostname = '0.0.0.0', onMo
         }
       }
       if ((path.startsWith('/api/') || rawText) && req.headers.get('Origin') === 'null') {
-        if (url.searchParams.get('view') !== embeddedKey) {
+        if (url.searchParams.get('view') !== viewKey) {
           return new Response(null, { status: 403, headers: { 'Access-Control-Allow-Origin': 'null', 'Cache-Control': 'no-store' } });
         }
         extra['Access-Control-Allow-Origin'] = 'null';
@@ -149,8 +151,8 @@ export function serveGallery(archive, { port = 18765, hostname = '0.0.0.0', onMo
       } else if (path === '/' || path === '/index.html') {
         body = page; type = 'text/html; charset=utf-8';
         if (url.searchParams.get('embedded') === '1') {
-          const snapshot = JSON.stringify(archive.status(Date.now(), false)).replaceAll('<', '\\u003c');
-          body = body.replace('<!--snapshot-->', () => '<script type="application/json" id="snapshot" data-view="' + embeddedKey + '">' + snapshot + '</script>');
+          const snapshot = JSON.stringify(statusBody(false)).replaceAll('<', '\\u003c');
+          body = body.replace('<!--snapshot-->', () => '<script type="application/json" id="snapshot" data-view="' + viewKey + '">' + snapshot + '</script>');
           policy = pagePolicy.replaceAll("'self'", "'self' http://127.0.0.1:" + port);
         }
         if (isLocal) {

@@ -8,7 +8,10 @@
 .accounts-panel{margin:0 0 24px}
 .account-heading{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:12px}.account-heading h2{margin:0;font-size:16px}.account-heading span{color:#68786c;font-size:11px}
 .accounts{display:flex;gap:10px;flex-wrap:wrap}
-.account{display:flex;align-items:stretch;min-width:166px;max-width:100%;background:var(--paper);border:1px solid #dce3de;border-radius:10px;color:var(--ink)}
+.account{position:relative;display:flex;align-items:stretch;min-width:166px;max-width:100%;background:var(--paper);border:1px solid #dce3de;border-radius:10px;color:var(--ink)}
+.account-tip{display:none;position:absolute;z-index:5;top:calc(100% + 4px);left:0;width:max-content;max-width:100%;padding:6px 9px;border-radius:6px;background:#25332f;color:white;font-size:12px;line-height:1.4;overflow-wrap:anywhere;pointer-events:none}
+.account:has(:focus-visible) .account-tip{display:block}
+@media(hover:hover){.account:hover .account-tip{display:block}}
 .account.selected{border-color:#4a8264;background:#edf5ef;box-shadow:inset 0 0 0 1px #4a8264}
 .account-select{flex:1;min-width:0;display:grid;align-content:center;gap:4px;border:0;border-radius:9px;background:transparent;color:inherit;text-align:left;padding:10px 14px;overflow-wrap:anywhere}
 .account-select strong{font-size:14px}.account-select small{font-size:11px;color:#617168}
@@ -20,6 +23,7 @@
 .monitor-switch[aria-disabled=true]{cursor:default;opacity:.6}
 @media(prefers-reduced-motion:no-preference){.switch-track{transition:background-color .15s,border-color .15s}.switch-track::after{transition:transform .15s}}
 .card-info .run-model{font:10px var(--mono);color:#68766f;margin:5px 0 0}.modal-links{flex-wrap:wrap}
+.sample-preview,.card-info .run-model,#modal-time{overflow-wrap:anywhere}
 @media(max-width:620px){.account{min-width:0;flex:1 1 148px}.account.history{flex:none}.account-select{padding:9px 10px}.monitor-switch{padding-right:9px}.hero{margin-bottom:22px}}
 .thumbnail{position:relative;display:block;width:100%;height:100%;overflow:hidden;pointer-events:none}
 .tooltip .thumbnail{height:auto;aspect-ratio:1000/710;background:#f6f5ed;border-radius:7px}
@@ -487,12 +491,13 @@ function selectAccount(){
 function accountCard(id,name,detail,account){
     const selectedCard=id===selected;
     const selection='<button class="account-select" type="button" data-account="'+escapeHTML(id)+'" aria-pressed="'+selectedCard+'"><strong>'+escapeHTML(name)+'</strong><small>'+escapeHTML(detail)+'</small></button>';
+    const tip=account?'<span class="account-tip" aria-hidden="true">'+escapeHTML(name)+'</span>':'';
     let control='';
     if(managementKey && account?.present){
         const hint=t(account.monitoringPaused?'恢复{name}的定时检测':'暂停{name}的定时检测',{name});
         control='<button type="button" role="switch" class="monitor-switch" data-monitor="'+escapeHTML(id)+'" aria-checked="'+!account.monitoringPaused+'" aria-label="'+escapeHTML(t('{name}的定时检测',{name}))+'" title="'+escapeHTML(hint)+'"><span class="switch-track" aria-hidden="true"></span><span aria-hidden="true">'+t('定时检测')+'</span></button>';
     }
-    return '<div class="account'+(selectedCard?' selected':'')+(id==='history'?' history':'')+'">'+selection+control+'</div>';
+    return '<div class="account'+(selectedCard?' selected':'')+(id==='history'?' history':'')+'">'+selection+control+tip+'</div>';
 }
 function syncMonitoringSwitches(){
     const manual=$('manual-check'), account=state?.account;
@@ -834,7 +839,7 @@ function normalizeRun(run){
     for(const key of ['svg','original','preview','thumbnail','thumbnailVideo','responseText']){
         if(run[key]){
             run[key]=run[key].replace(/^\//,'./');
-            if(run.sourceHtmlSha256 && ['svg','thumbnail','thumbnailVideo'].includes(key))run[key]+='?v='+encodeURIComponent(run.sourceHtmlSha256);
+            if(run.sourceHtmlSha256 && ['svg','thumbnail','thumbnailVideo'].includes(key))run[key]+='?v='+encodeURIComponent(run.sourceHtmlSha256+(run.sceneRevision?'-'+run.sceneRevision:''));
         }
     }
     return run;

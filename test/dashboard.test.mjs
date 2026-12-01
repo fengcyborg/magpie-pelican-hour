@@ -32,7 +32,8 @@ test('bounded overview, filtered cursor pages, legacy records, embedded reads an
     title: id, ...status === 'failed' && { modelOutcome: 'success', artworkOutcome: 'failed' }
   });
   try {
-    store.saveInfo({ accounts: [account, second] });
+    const fullName = 'Example · example.person@example.test';
+    store.saveInfo({ accounts: [{...account, fullName}, second] });
     for (let index = 0; index < 1000; index++) add('run-' + index, index, index % 2 ? 'failed' : 'success');
     add('unassigned', 0, 'success', null);
     add('other', 0, 'success', second.id);
@@ -43,6 +44,8 @@ test('bounded overview, filtered cursor pages, legacy records, embedded reads an
     expect(overview.accounts.find(entry => entry.id === account.id).stats).toMatchObject({
       total: 1000, saved: 500, modelTotal: 1000, modelSuccess: 1000, artworkTotal: 1000, artworkSuccess: 500
     });
+    expect(overview.accounts.find(entry => entry.id === account.id).name).toBe(fullName);
+    expect(JSON.stringify(store.status(now, false))).not.toContain(fullName);
     const pageUrl = '/api/runs?account='+account.id+'&filter=failed&limit=2';
     const first = await (await get(pageUrl)).json();
     expect(first.items.map(run => run.id)).toEqual(['run-1','run-3']);
@@ -55,6 +58,11 @@ test('bounded overview, filtered cursor pages, legacy records, embedded reads an
     expect((await get(pageUrl+'&cursor=other')).status).toBe(400);
     expect((await get(pageUrl,{headers:{Origin:'null'}})).status).toBe(403);
     const embed = await (await get('/?embedded=1')).text();
+    expect(embed).toContain(fullName);
+    const remoteEmbed = await (await server.fetch(new Request('http://gallery.example.test/?embedded=1'))).text();
+    expect(remoteEmbed).not.toContain(fullName);
+    const remoteKey = remoteEmbed.match(/data-view="([^"]+)"/)[1];
+    expect((await get('/api/status?view='+remoteKey, { headers: { Origin: 'null' } })).status).toBe(403);
     const key = embed.match(/data-view="([^"]+)"/)[1];
     const detail = await get('/api/runs/run-999?view='+key,{headers:{Origin:'null'}});
     expect(detail.headers.get('Access-Control-Allow-Origin')).toBe('null');

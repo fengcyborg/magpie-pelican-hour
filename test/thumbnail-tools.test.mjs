@@ -1,11 +1,55 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Archive, model } from '../archive.mjs';
+import { Archive, extractArtwork, model } from '../archive.mjs';
 import { serveGallery } from '../gallery.mjs';
 import { createScheduler } from '../monitor.mjs';
 import { findRecordingTools } from '../thumbnail-tools.mjs';
+
+test('selects the outer artwork among controls, decorative icons and nested SVGs', () => {
+  const icon = '<svg viewBox="0 0 16 16"><path id="pause"/></svg>';
+  const button = '<button><svg><title>' + 'Pause '.repeat(80) + '</title></svg></button>';
+  const scene = '<svg id="ride" viewBox="0 0 900 510"><svg><circle id="wheel"/></svg></svg>';
+  for (const content of [button + scene + icon, scene + icon + button, icon + button + scene]) {
+    const { svg, preview } = extractArtwork('<html><head><title>Ride</title></head><body>' + content + '</body></html>');
+    expect(svg).toContain('id="wheel"');
+    expect(svg).not.toContain('Pause');
+    expect(svg).not.toContain('id="pause"');
+    expect(preview).toContain('<svg data-pelican-scene="" id="ride"');
+  }
+});
+
+test('repairs a saved pause icon and bypasses stale recordings across restarts', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pelican-scene-repair-'));
+  const folder = join(root, 'runs/20261201-161600');
+  const url = '/runs/20261201-161600';
+  const source = '<html><body><button><svg><rect/></svg></button><svg id="ride"><circle/></svg></body></html>';
+  let server;
+  try {
+    new Archive(root).saveRun(join(folder, 'run.json'), { id: 'legacy', status: 'success', startedAt: new Date().toISOString(),
+      original: url + '/original.html', preview: url + '/preview.html', svg: url + '/artwork.svg', thumbnail: url + '/thumbnail.png' });
+    writeFileSync(join(folder, 'original.html'), source);
+    writeFileSync(join(folder, 'thumbnail.mp4'), 'old clip');
+    writeFileSync(join(folder, 'thumbnail.png'), 'old image');
+    const archive = new Archive(root);
+    expect(archive.records.get('legacy').thumbnailVideo).toBeTruthy();
+    archive.repairArchivedScenes();
+    const restored = new Archive(root);
+    restored.repairArchivedScenes();
+    const run = restored.historyPage('history', 'all', null, 12).featured;
+    expect(run.thumbnailVideo).toBeUndefined();
+    expect(run.thumbnail).toBeUndefined();
+    server = serveGallery(restored, { hostname: '127.0.0.1', port: 0 });
+    const artifact = async path => (await fetch(new URL(path, server.url))).text();
+    expect(await artifact(run.svg)).toContain('<svg id="ride"');
+    expect(await artifact(run.preview)).toContain('<svg data-pelican-scene="" id="ride"');
+    expect(readFileSync(join(folder, 'original.html'), 'utf8')).toBe(source);
+  } finally {
+    server?.stop(true);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('finds recording tools on PATH or at configured locations and handles either missing tool', () => {
   const root = mkdtempSync(join(tmpdir(), 'pelican tools-'));
